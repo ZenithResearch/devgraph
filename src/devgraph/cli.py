@@ -692,6 +692,18 @@ def _parser() -> argparse.ArgumentParser:
     request.add_argument("--idempotency-key-file", type=Path, required=True)
     request.add_argument("--output-file", type=Path, required=True)
     request.add_argument("--lifetime-seconds", type=int, default=600)
+    task_session = grant_commands.add_parser(
+        "session", help="one owner-approved finite task writer"
+    )
+    task_commands = task_session.add_subparsers(dest="task_session_command", required=True)
+    task_serve = task_commands.add_parser(
+        "serve", help="prepare a review and retain native temporary custody"
+    )
+    task_serve.add_argument("--plan-file", type=Path, required=True)
+    task_serve.add_argument("--output-file", type=Path, required=True)
+    for name in ("status", "close"):
+        task = task_commands.add_parser(name)
+        task.add_argument("--session-id", required=True)
     grant_commands.add_parser("revoke", help="revoke current named Work authority")
     for action in ("renew", "rotate-verifier"):
         command = grant_commands.add_parser(action)
@@ -797,7 +809,10 @@ def _parser() -> argparse.ArgumentParser:
         command = work_commands.add_parser(operation, help=f"sign and execute {operation}")
         command.add_argument("--request-file", type=Path, required=True)
         command.add_argument("--idempotency-key-file", type=Path, required=True)
-        command.add_argument("--credential-v2", action="store_true",
+        modes = command.add_mutually_exclusive_group()
+        modes.add_argument("--task-session", metavar="SESSION_ID",
+                           help="use the explicitly owner-approved finite task credential")
+        modes.add_argument("--credential-v2", action="store_true",
                              help="use the explicit generic credential path with terminal approval")
         command.add_argument("--reconcile", action="store_true",
                              help="with --credential-v2, approve a status-only receipt lookup")
@@ -958,6 +973,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(_json(result))
                 return 0
             if args.auth_command == "work":
+                if args.auth_work_command == "session":
+                    from devgraph.ops import task_work_session
+
+                    try:
+                        if args.task_session_command == "serve":
+                            task_work_session.serve(
+                                plan_file=args.plan_file, review_output=args.output_file
+                            )
+                        else:
+                            print(_json(task_work_session.call(
+                                args.session_id, args.task_session_command, {}
+                            )))
+                    except task_work_session.TaskSessionError as error:
+                        print(_json({"error": str(error)}), file=sys.stderr)
+                        return 2
+                    except (OSError, ValueError, RuntimeError):
+                        print(_json({"error": "task_session_unavailable"}), file=sys.stderr)
+                        return 2
+                    return 0
                 if args.auth_work_command == "request":
                     from devgraph.ops.named_work_requests import prepare
 
@@ -1146,8 +1180,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             )
             return 0
-        if args.command in {"arena", "work"} and args.reconcile and not args.credential_v2:
-            raise LocalNamedWorkAgentError("--reconcile requires --credential-v2")
+        if (args.command in {"arena", "work"} and args.reconcile
+                and not args.credential_v2 and not getattr(args, "task_session", None)):
+            raise LocalNamedWorkAgentError(
+                "--reconcile requires --credential-v2 or an approved --task-session"
+            )
         if args.command == "arena":
             execute_signed = (execute_local_credential_work if args.credential_v2
                               else execute_local_named_work)
@@ -1164,6 +1201,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
             return 0
         if args.command == "work":
+            if args.task_session:
+                from devgraph.ops.task_work_session import execute as execute_task_work
+
+                print(_json(execute_task_work(
+                    session_id=args.task_session, request_file=args.request_file,
+                    idempotency_key_file=args.idempotency_key_file,
+                    operation=args.work_operation, reconcile=args.reconcile,
+                )))
+                return 0
             execute_signed = (execute_local_credential_work if args.credential_v2
                               else execute_local_named_work)
             print(

@@ -147,8 +147,9 @@ def run():
     # Recovery is reachable even when a partial native update blocks app startup.
     # No HTTP route or default member/session capability is extended.
     from devgraph.ops.owner_named_work import intercept
+    from devgraph.ops.owner_task_work import intercept as task_intercept
 
-    named = intercept(configuration, request)
+    named = task_intercept(configuration, request) or intercept(configuration, request)
     if named is not None:
         status, body = named
         result = dict(schema="secs.local-admin-response.v1", request_id=request["request_id"],
@@ -205,6 +206,14 @@ def run():
             except (OSError, ValueError, KeyError, TypeError, RuntimeError, UnauthenticatedError):
                 value["named_work_review"] = dict(
                     schema="devgraph.named-work-review-capabilities.v1", available=False
+                )
+            try:
+                from devgraph.ops.owner_task_work import selected_commands as task_commands
+
+                value["task_work_review"] = task_commands(configuration).information()
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, UnauthenticatedError):
+                value["task_work_review"] = dict(
+                    schema="devgraph.task-work-review-capabilities.v1", available=False
                 )
             if canonical is not None:
                 from devgraph.api.canonical_service import access_point_binding

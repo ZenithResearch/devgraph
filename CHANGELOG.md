@@ -15,6 +15,10 @@
 
 ### Added
 
+- Add an explicit finite task write session with one native owner review, temporary native key custody and standard Work v2 projections — complete a reviewed group of exact updates without requesting owner signatures for every record. Preserve legacy signing, read credentials, original-result recovery and existing authority.
+
+### Added
+
 - Prepare exact, finite saved-signer Work v2 access requests for native Transfer review. Add owner-local, Wallet-approved admission and status-only recovery through protected secS RPC; preserve the existing policy, denies, signer and receiver pins. Request preparation grants no authority and submits no graph mutation.
 
 ### Fixed

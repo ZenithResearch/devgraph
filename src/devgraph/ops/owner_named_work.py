@@ -90,6 +90,11 @@ def draft_for(action, policy):
 
 
 class OwnerNamedWorkCommands:
+    admission_model = NamedWorkAdmission
+    status_model = NamedWorkStatus
+    draft_for = staticmethod(draft_for)
+    audit_operation = "devgraph.named-work.admit.v1"
+
     def __init__(self, upgrade, audit, *, clock=None):
         self.upgrade, self.audit = upgrade, audit
         self.clock = clock or (lambda: _seconds(None))
@@ -172,7 +177,7 @@ class OwnerNamedWorkCommands:
         if (
             action.action_id != action.request.request_id
             or action.request.resource_id != review["resource_id"]
-            or action.request.signer_public_key != work_grants._signer()
+            or not self.signer_current(action.request)
             or policy.digest != action.expected_operator_policy_digest_sha256
         ):
             raise ValueError("selected signer or owner policy changed")
@@ -191,12 +196,15 @@ class OwnerNamedWorkCommands:
             or action.not_after > state["registry"]["keys"][0]["not_after"]
         ):
             raise ValueError("native authority changed or expired")
-        draft = draft_for(action, policy)
+        draft = self.draft_for(action, policy)
         proposed = proposed_policy(native, draft)  # Existing denies still win.
         return cfg, policy, base, native, proposed, draft
 
+    def signer_current(self, request):
+        return request.signer_public_key == work_grants._signer()
+
     def challenge(self, owner, device, raw):
-        action = NamedWorkAdmission.model_validate(raw)
+        action = self.admission_model.model_validate(raw)
         _, _, _, base = self.binding(owner)
         existing = (base / action.action_id / "challenge.json").exists()
         cfg, policy, base, native, proposed, _ = self.check(owner, action, approving=existing)
@@ -296,7 +304,7 @@ class OwnerNamedWorkCommands:
             raise ValueError("owner approval changed")
 
     def execute(self, challenge, signature):
-        action = NamedWorkAdmission.model_validate(challenge["details"]["action"])
+        action = self.admission_model.model_validate(challenge["details"]["action"])
         cfg, policy, base, native, proposed, draft = self.check(
             challenge["subject_public_key"], action, approving=True
         )
@@ -324,7 +332,7 @@ class OwnerNamedWorkCommands:
             self.audit.append(
                 [
                     dict(
-                        operation="devgraph.named-work.admit.v1",
+                        operation=self.audit_operation,
                         actor_sha256=hashlib.sha256(
                             challenge["subject_public_key"].encode()
                         ).hexdigest(),
@@ -356,7 +364,7 @@ class OwnerNamedWorkCommands:
             return result
 
     def status_challenge(self, owner, device, raw):
-        action = NamedWorkStatus.model_validate(raw)
+        action = self.status_model.model_validate(raw)
         _, policy, _, base = self.binding(owner)
         path = base / action.original_action_id / "challenge.json"
         if not path.exists() and not path.is_symlink():
@@ -383,7 +391,7 @@ class OwnerNamedWorkCommands:
         return value
 
     def status(self, challenge, signature):
-        action = NamedWorkStatus.model_validate(challenge["details"]["action"])
+        action = self.status_model.model_validate(challenge["details"]["action"])
         cfg, policy, _, base = self.binding(challenge["subject_public_key"])
         self.verified(challenge, signature, policy, "access.status")
         with self.locked(base):
@@ -396,7 +404,7 @@ class OwnerNamedWorkCommands:
                 raise ValueError("original owner installation required")
             if challenge["details"]["original_action"] != original["details"]["action"]:
                 raise ValueError("original admission changed")
-            selected = NamedWorkAdmission.model_validate(original["details"]["action"])
+            selected = self.admission_model.model_validate(original["details"]["action"])
             if (directory / "result.json").exists():
                 result = files.object_file(directory / "result.json")
             else:
@@ -416,7 +424,7 @@ class OwnerNamedWorkCommands:
                     done = files.object_file(completed)
                     started = files.object_file(native_run / "started.json")
                     approved = files.object_file(directory / "approved.json")
-                    draft = draft_for(selected, policy)
+                    draft = self.draft_for(selected, policy)
                     if (
                         done["policy_digest"] != proposal["policy_digest"]
                         or started
@@ -477,7 +485,8 @@ def selected_commands(configuration):
     return OwnerNamedWorkCommands(upgrade, RetainedAuditLog(Path(configuration["data_root"])))
 
 
-def intercept(configuration, request):
+def intercept(configuration, request, *, schema=SCHEMA, factory=None,
+              status_action="named_work_status"):
     """Version-gated local command; preserve every existing operation unchanged."""
     operation, body = request["operation"], request["body"]
     if operation not in ("challenge", "execute") or not isinstance(body, dict):
@@ -491,23 +500,23 @@ def intercept(configuration, request):
         if isinstance(details, dict)
         else None
     )
-    if not isinstance(action, dict) or action.get("schema") != SCHEMA:
+    if not isinstance(action, dict) or action.get("schema") != schema:
         return None
     try:
-        commands = selected_commands(configuration)
+        commands = (factory or selected_commands)(configuration)
         if operation == "challenge":
             if set(body) != {"subject_public_key", "installation_id", "action"}:
                 raise ValueError("exact local request required")
             method = (
                 commands.status_challenge
-                if action.get("action") == "named_work_status"
+                if action.get("action") == status_action
                 else commands.challenge
             )
             return 200, method(body["subject_public_key"], body["installation_id"], action)
         if set(body) != {"challenge", "signature"}:
             raise ValueError("exact Wallet approval required")
         method = (
-            commands.status if action.get("action") == "named_work_status" else commands.execute
+            commands.status if action.get("action") == status_action else commands.execute
         )
         return 200, method(body["challenge"], body["signature"])
     except NamedWorkReviewNotFound:

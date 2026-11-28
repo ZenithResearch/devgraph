@@ -1,5 +1,9 @@
 # Current-state evidence and limits
 
+The opt-in [finite task write session](dev/task-work-sessions.md) is an additive
+CLI/operator candidate. It preserves existing read credentials and per-request
+signing; source checks do not establish installed authority or a live grant.
+
 Canonical Todo progress, independent archive and v2 reads/writes are described in
 [Todo progress v2](todo-progress-v2.md). Legacy lifecycle/status descriptions below
 remain the v1 compatibility contract; they do not determine canonical progress.
