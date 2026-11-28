@@ -684,6 +684,14 @@ def _parser() -> argparse.ArgumentParser:
     apply = grant_commands.add_parser("apply", help="activate a reviewed private plan file")
     apply.add_argument("--plan-file", type=Path, required=True)
     grant_commands.add_parser("status", help="verify current producer and receiver authority")
+    request = grant_commands.add_parser(
+        "request",
+        help="prepare exact local signer access for native Transfer review; never sends Work",
+    )
+    request.add_argument("--request-file", type=Path, required=True)
+    request.add_argument("--idempotency-key-file", type=Path, required=True)
+    request.add_argument("--output-file", type=Path, required=True)
+    request.add_argument("--lifetime-seconds", type=int, default=600)
     grant_commands.add_parser("revoke", help="revoke current named Work authority")
     for action in ("renew", "rotate-verifier"):
         command = grant_commands.add_parser(action)
@@ -950,6 +958,24 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(_json(result))
                 return 0
             if args.auth_command == "work":
+                if args.auth_work_command == "request":
+                    from devgraph.ops.named_work_requests import prepare
+
+                    try:
+                        result = prepare(
+                            request_file=args.request_file,
+                            idempotency_key_file=args.idempotency_key_file,
+                            output_file=args.output_file,
+                            lifetime_seconds=args.lifetime_seconds,
+                        )
+                    except (OSError, ValueError, RuntimeError):
+                        print(
+                            _json({"error": "named_work_review_preparation_failed"}),
+                            file=sys.stderr,
+                        )
+                        return 2
+                    print(_json(result))
+                    return 0
                 from devgraph.ops import work_grants
 
                 try:
