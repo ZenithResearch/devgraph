@@ -141,7 +141,7 @@ def scope_from_plan(plan_file):
         )
     )
     lifetime = plan["lifetime_seconds"]
-    if type(lifetime) is not int or not 60 <= lifetime <= 3600:
+    if type(lifetime) is not int or not 60 <= lifetime <= 7200:
         raise TaskSessionError("invalid_task_lifetime")
     return scope, lifetime
 

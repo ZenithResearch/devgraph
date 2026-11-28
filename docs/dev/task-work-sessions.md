@@ -4,7 +4,7 @@ Status: additive local candidate; source tests do not establish installed
 authority. Existing read-session/MCP credentials remain read-only. This explicit
 CLI mode is separate from per-request `--credential-v2` Terminal consent.
 
-One native Transfer approval admits a closed task for 60–3,600 seconds. A fresh
+One native Transfer approval admits a closed task for 60–7,200 seconds. A fresh
 memory-only key in the digest-pinned native helper receives a
 `secs.holder-grant.v2` from secS. Its child credentials and per-call proofs last
 at most 60 seconds and cannot delegate. Current native policy, denies, issuer
@@ -12,6 +12,12 @@ and expiry are checked on every projection. The unchanged Work v2 receiver
 still validates request bytes, versions, effects, policy pins and idempotency.
 The existing saved CLI principal remains the attributed actor; the temporary
 key's delegation is explicitly included in the owner's review.
+
+Task permission validity is separate from per-call credential lifetime. The
+internal access draft retains the full reviewed task validity interval but sets
+its credential TTL to 60 seconds, within the ordinary owner ceiling. Task
+capabilities cap the permission window at two hours and also respect the owner's
+role validity and current issuer expiry. No standing owner/member limit changes.
 
 ## Closed wire contracts
 

@@ -145,7 +145,7 @@ class TaskWorkSessionRequest(_Closed):
     saved_signer_public_key: str = Field(pattern=HEX)
     signer_public_key: str = Field(pattern=HEX)
     installation_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    lifetime_seconds: int = Field(strict=True, ge=60, le=3600)
+    lifetime_seconds: int = Field(strict=True, ge=60, le=7200)
     scope: TaskWorkScope
 
     @model_validator(mode="after")

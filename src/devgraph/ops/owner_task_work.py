@@ -59,7 +59,10 @@ def draft_for(action, policy):
             subject_public_key=action.request.saved_signer_public_key,
             not_before=action.not_before,
             not_after=action.not_after,
-            lifetime_seconds=action.request.lifetime_seconds,
+            # Permission validity is the full task window. This separate field
+            # bounds each derived credential, which native secS caps at 60s.
+            # Treating it as the task duration wrongly conflates the two limits.
+            lifetime_seconds=60,
             read_grants=[],
             write_grants=grants,
         )
@@ -83,7 +86,20 @@ class OwnerTaskWorkCommands(named.OwnerNamedWorkCommands):
 
     def information(self):
         value = super().information()
-        value.update(schema="devgraph.task-work-review-capabilities.v1", action_schema=SCHEMA)
+        _, policy, _, _ = self.binding()
+        state, _ = self.native()
+        current = self.clock()
+        maximum = min(
+            7200,
+            state["registry"]["keys"][0]["not_after"] - current,
+            (policy.ceiling.not_after or current + 7200) - current,
+        )
+        value.update(
+            schema="devgraph.task-work-review-capabilities.v1",
+            action_schema=SCHEMA,
+            maximum_seconds=max(0, maximum),
+            maximum_credential_seconds=60,
+        )
         return value
 
     def result(self, action, proposal):

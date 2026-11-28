@@ -13,6 +13,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Separate a task's permission window (up to two hours) from each derived credential's 60-second lifetime — conflating the two incorrectly blocked a one-hour task under the ordinary 15-minute credential ceiling. Preserve owner role validity, stored limits, scope checks and legacy signing.
+
 ### Added
 
 - Add an explicit finite task write session with one native owner review, temporary native key custody and standard Work v2 projections — complete a reviewed group of exact updates without requesting owner signatures for every record. Preserve legacy signing, read credentials, original-result recovery and existing authority.

@@ -82,6 +82,38 @@ def test_scope_change_or_unapproved_execution_cannot_publish(setup):
     assert not s.commits
 
 
+@pytest.mark.parametrize("seconds", [3600, 7200])
+def test_task_window_is_separate_from_per_credential_ceiling(setup, seconds):
+    s = setup
+    commands, action = task_commands(s)
+    cfg, policy, review, base = commands.binding()
+    raw = json.loads(canonical_json(policy))
+    raw["ceiling"]["lifetime_seconds"] = 900
+    policy = type(policy).model_validate(raw)
+    binding = commands.binding
+    commands.binding = lambda owner=None: (binding(owner)[0], policy, review, base)
+    before = canonical_json(policy)
+    action["request"]["lifetime_seconds"] = seconds
+    action["not_after"] = action["not_before"] + seconds
+    action["expected_operator_policy_digest_sha256"] = policy.digest
+    capability = commands.information()
+    assert capability["maximum_seconds"] == 7200
+    assert capability["maximum_credential_seconds"] == 60
+    draft = task.draft_for(task.TaskWorkAdmission.model_validate(action), policy)
+    assert draft.lifetime_seconds == 60 and draft.not_after - draft.not_before == seconds
+    with pytest.raises(ValueError, match="registered owner"):
+        commands.challenge("99" * 32, "34" * 16, action)
+    outside = copy.deepcopy(action)
+    outside["request"]["scope"]["exact_requests"][0]["kind"] = "Task"
+    with pytest.raises(ValueError):
+        commands.challenge(s.public, "34" * 16, outside)
+    challenge = commands.challenge(s.public, "34" * 16, action)
+    assert not s.commits
+    result = commands.execute(challenge, sign(s.key, challenge))
+    assert result["admission"]["not_after"] - result["admission"]["not_before"] == seconds
+    assert canonical_json(policy) == before and len(s.commits) == 1
+
+
 def test_lost_publication_recovers_original_without_second_admission(setup, monkeypatch):
     s = setup
     commands, action = task_commands(s)
