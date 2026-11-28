@@ -15,6 +15,8 @@
 
 ### Fixed
 
+- Document exact historical synthetic idempotency/digest scan findings — retain secret scanning for all future changes without treating disposable interoperability vectors as live credentials.
+
 - Separate a task's permission window (up to two hours) from each derived credential's 60-second lifetime — conflating the two incorrectly blocked a one-hour task under the ordinary 15-minute credential ceiling. Preserve owner role validity, stored limits, scope checks and legacy signing.
 
 ### Added
