@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import fcntl
 import hashlib
 import json
 import os
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import httpx
@@ -147,9 +149,35 @@ def scope_from_plan(plan_file):
     return scope, lifetime
 
 
-def _original_attempt(root, request, key):
+@contextmanager
+def _attempt_lock(root, key):
     key_hash = hashlib.sha256(key.encode("ascii")).hexdigest()
-    journal = root / "attempts" / (key_hash + ".json")
+    attempts = root / "attempts"
+    files.directory(attempts)
+    info = attempts.lstat()
+    if info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        raise TaskSessionError("unsafe_task_attempt_directory")
+    fd = os.open(
+        attempts / ("." + key_hash + ".lock"),
+        os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+        0o600,
+    )
+    try:
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != os.geteuid()
+            or info.st_nlink != 1
+            or info.st_mode & 0o077
+        ):
+            raise TaskSessionError("unsafe_task_attempt_lock")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield attempts / (key_hash + ".json"), key_hash
+    finally:
+        os.close(fd)
+
+
+def _original_attempt(root, request, journal, key_hash):
     binding = dict(
         request_sha256=hashlib.sha256(request.canonical).hexdigest(),
         idempotency_sha256=key_hash,
@@ -162,11 +190,35 @@ def _original_attempt(root, request, key):
         prior.get("binding") != binding or prior.get("session_id") != root.name
     ):
         raise TaskSessionError("task_idempotency_conflict")
-    return journal, binding, prior, previous
+    return binding, prior, previous
+
+
+def _record_attempt_outcome(root, request, key, result=None):
+    with _attempt_lock(root, key) as (journal, key_hash):
+        _, prior, previous = _original_attempt(root, request, journal, key_hash)
+        if prior is None:
+            raise TaskSessionError("original_task_attempt_required")
+        if prior["state"] == "committed":
+            return prior["result"]
+        update = (
+            dict(prior, state="outcome_unknown")
+            if result is None
+            else dict(prior, state="committed", result=result)
+        )
+        files.replace(journal, canonical_json(update), files.sha(previous))
+        fd = os.open(journal.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return result
 
 
 def _recover_original_receipt(root, request, key, *, transport=None):
-    journal, _, prior, previous = _original_attempt(root, request, key)
+    if not (root / "attempts").exists():
+        raise TaskSessionError("original_task_attempt_required")
+    with _attempt_lock(root, key) as (journal, key_hash):
+        _, prior, _ = _original_attempt(root, request, journal, key_hash)
     if prior is None:
         raise TaskSessionError("original_task_attempt_required")
     if prior["state"] == "committed":
@@ -189,12 +241,7 @@ def _recover_original_receipt(root, request, key, *, transport=None):
         ).model_dump(mode="json")
         if result.get("state") != "committed":
             raise TaskSessionError("task_outcome_unknown")
-        files.replace(
-            journal,
-            canonical_json(dict(prior, state="committed", result=result)),
-            files.sha(previous),
-        )
-        return result
+        return _record_attempt_outcome(root, request, key, result)
     except Exception:
         raise TaskSessionError("task_outcome_unknown: check only the original receipt") from None
     finally:
@@ -293,11 +340,12 @@ class TaskWriter:
             raise TaskSessionError("request_outside_task_scope") from None
         if reconcile:
             return _recover_original_receipt(self.root, request, key, transport=transport)
-        journal, binding, prior, _ = _original_attempt(self.root, request, key)
-        if prior is not None:
-            if prior["state"] == "committed":
-                return prior["result"]
-            raise TaskSessionError("original_task_outcome_required")
+        with _attempt_lock(self.root, key) as (journal, key_hash):
+            binding, prior, _ = _original_attempt(self.root, request, journal, key_hash)
+            if prior is not None:
+                if prior["state"] == "committed":
+                    return prior["result"]
+                raise TaskSessionError("original_task_outcome_required")
         call = dict(
             operation="devgraph.work." + request.operation + ".v2",
             resource="devgraph://receiver-local",
@@ -356,8 +404,13 @@ class TaskWriter:
             session_id=self.request.request_id,
             receipt_authority=receipt_proof,
         )
-        files.directory(journal.parent)
-        files.save(journal, canonical_json(current))
+        with _attempt_lock(self.root, key) as (journal, key_hash):
+            _, prior, _ = _original_attempt(self.root, request, journal, key_hash)
+            if prior is not None:
+                if prior["state"] == "committed":
+                    return prior["result"]
+                raise TaskSessionError("original_task_outcome_required")
+            files.save(journal, canonical_json(current))
         active = transport or httpx.Client(trust_env=False, follow_redirects=False)
         try:
             client = DevgraphHttpClient(
@@ -370,11 +423,9 @@ class TaskWriter:
             ).model_dump(mode="json")
         except Exception:
             try:
-                files.replace(
-                    journal,
-                    canonical_json(dict(current, state="outcome_unknown")),
-                    files.sha(files.read(journal)),
-                )
+                recovered = _record_attempt_outcome(self.root, request, key)
+                if recovered is not None:
+                    return recovered
             except (OSError, ValueError):
                 pass  # The durable dispatch_started fence still requires recovery.
             raise TaskSessionError(
@@ -385,16 +436,11 @@ class TaskWriter:
             if transport is None:
                 active.close()
         try:
-            files.replace(
-                journal,
-                canonical_json(dict(current, state="committed", result=result)),
-                files.sha(files.read(journal)),
-            )
+            return _record_attempt_outcome(self.root, request, key, result)
         except (OSError, ValueError):
             raise TaskSessionError(
                 "task_outcome_unknown: reconcile the original request and key"
             ) from None
-        return result
 
     def close(self):
         self.closed = True

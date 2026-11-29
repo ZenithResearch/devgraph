@@ -36,6 +36,7 @@ def writer(tmp_path, monkeypatch):
     executions = []
     reconciliations = []
     mode = ["success"]
+    before_reply = []
 
     def result(value):
         return SimpleNamespace(model_dump=lambda **kw: value)
@@ -46,6 +47,8 @@ def writer(tmp_path, monkeypatch):
 
         def execute_named_work(self, *args, **kw):
             executions.append(kw)
+            if before_reply:
+                before_reply.pop()()
             if mode[0] == "lost":
                 raise TimeoutError("fixture lost response")
             return result(
@@ -67,6 +70,7 @@ def writer(tmp_path, monkeypatch):
         executions=executions,
         reconciliations=reconciliations,
         mode=mode,
+        before_reply=before_reply,
         args=dict(request=json.loads(work().canonical), idempotency_key=KEY),
     )
 
@@ -111,6 +115,28 @@ def test_unknown_result_only_reconciles_original_never_executes_again(writer):
     assert len(s.executions) == 1 and len(s.reconciliations) == 2
     assert s.executions[0]["request_json"] == s.reconciliations[0]["request_json"]
     assert s.executions[0]["idempotency_key"] == s.reconciliations[0]["idempotency_key"]
+
+
+@pytest.mark.parametrize("reply", ["lost", "success"])
+def test_late_dispatch_reply_preserves_concurrently_recovered_receipt(writer, reply):
+    s = writer
+    recovered = []
+
+    def recover_before_reply():
+        s.mode[0] = "committed"
+        recovered.append(
+            task._recover_original_receipt(s.writer.root, work(), KEY, transport=object())
+        )
+        s.mode[0] = reply
+
+    s.before_reply.append(recover_before_reply)
+    result = s.writer.execute(s.args, transport=object())
+    assert result == recovered[0]
+    assert result["state"] == "committed"
+    assert s.writer.execute(s.args, transport=object()) == result
+    assert len(s.executions) == len(s.reconciliations) == 1
+    [saved] = (s.writer.root / "attempts").glob("*.json")
+    assert json.loads(saved.read_text())["result"] == result
 
 
 def test_expiry_and_lost_custody_do_not_create_a_new_key(writer):

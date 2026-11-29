@@ -79,7 +79,7 @@ def test_native_projection_commits_and_recovers_through_existing_receiver(tmp_pa
     receipt_proof["secs_verifier_signature"] = b64(
         synthetic.sign(TASK_RECEIPT_SIGNATURE_DOMAIN + canonical(receipt_proof))
     )
-    receiver.clock = lambda: proof["expires_at"] + 1
+    receiver.clock = lambda: proof["issued_at"] + 7_201
     headers = {
         "Idempotency-Key": args["idempotency_key"],
         "X-Devgraph-Work-Authority": b64(canonical(receipt_proof)),
@@ -105,6 +105,20 @@ def test_native_projection_commits_and_recovers_through_existing_receiver(tmp_pa
     assert (
         transport.post(
             "/todo-operations/v2/status", content=args["request_json"], headers=changed
+        ).status_code
+        == 403
+    )
+    receiver.clock = lambda: receipt_proof["expires_at"] - 1
+    assert (
+        transport.post(
+            "/todo-operations/v2/status", content=args["request_json"], headers=headers
+        ).status_code
+        == 200
+    )
+    receiver.clock = lambda: receipt_proof["expires_at"]
+    assert (
+        transport.post(
+            "/todo-operations/v2/status", content=args["request_json"], headers=headers
         ).status_code
         == 403
     )
