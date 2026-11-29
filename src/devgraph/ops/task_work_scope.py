@@ -163,3 +163,16 @@ class TaskWorkSessionRequest(_Closed):
     @property
     def resources(self):
         return tuple(sorted({r for values in self.scope.rules.values() for r in values}))
+
+
+class TaskCustodyProvider(_Closed):
+    issuer: str = Field(min_length=1, max_length=256, pattern=r"^[!-)+-~]+$")
+    key_id: str = Field(min_length=1, max_length=256, pattern=r"^[!-)+-~]+$")
+    public_key: str = Field(pattern=HEX)
+    service: Literal["devgraph://receiver-local"]
+
+
+class TaskWorkSessionRequestV2(TaskWorkSessionRequest):
+    schema_: Literal["devgraph.task-work-session-request.v2"] = Field(alias="schema")
+    custody_not_after: int = Field(strict=True, ge=1, le=9007199254740991)
+    custody_provider: TaskCustodyProvider

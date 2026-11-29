@@ -100,6 +100,12 @@ class OwnerNamedWorkCommands:
         self.clock = clock or (lambda: _seconds(None))
 
     def binding(self, owner=None):
+        return self._binding_for_owner(owner, require_active_role=True)
+
+    def status_binding(self, owner):
+        return self.binding(owner)
+
+    def _binding_for_owner(self, owner, *, require_active_role):
         cfg, primary, review = self.upgrade._binding()
         if (
             cfg.owner_native_admission_directory is None
@@ -115,7 +121,7 @@ class OwnerNamedWorkCommands:
             or tuple(policy.operator_public_keys) != (review["owner_public_key"],)
         ):
             raise ValueError("registered owner required")
-        if not policy.ceiling.validity.contains(self.clock()):
+        if require_active_role and not policy.ceiling.validity.contains(self.clock()):
             raise ValueError("owner role expired")
         base = primary.enrollment_database_file.parent / "named-work-reviews"
         return cfg, policy, review, base
@@ -172,6 +178,9 @@ class OwnerNamedWorkCommands:
         finally:
             os.close(fd)
 
+    def proposed_native_policy(self, native, draft):
+        return proposed_policy(native, draft)
+
     def check(self, owner, action, *, approving):
         cfg, policy, review, base = self.binding(owner)
         if (
@@ -197,7 +206,7 @@ class OwnerNamedWorkCommands:
         ):
             raise ValueError("native authority changed or expired")
         draft = self.draft_for(action, policy)
-        proposed = proposed_policy(native, draft)  # Existing denies still win.
+        proposed = self.proposed_native_policy(native, draft)
         return cfg, policy, base, native, proposed, draft
 
     def signer_current(self, request):
@@ -295,6 +304,7 @@ class OwnerNamedWorkCommands:
             issuer=policy.ceiling.issuer,
             receiver=policy.ceiling.receiver,
             current=self.clock(),
+            operator_original_recovery=operation == "access.status",
         )
         if (
             parsed.operation != operation
@@ -365,7 +375,7 @@ class OwnerNamedWorkCommands:
 
     def status_challenge(self, owner, device, raw):
         action = self.status_model.model_validate(raw)
-        _, policy, _, base = self.binding(owner)
+        _, policy, _, base = self.status_binding(owner)
         path = base / action.original_action_id / "challenge.json"
         if not path.exists() and not path.is_symlink():
             raise NamedWorkReviewNotFound("named Work review not found")
@@ -387,12 +397,12 @@ class OwnerNamedWorkCommands:
                 policy_digest_sha256=policy.digest,
             ),
         )
-        WalletAccessChallenge.model_validate(value)
+        WalletAccessChallenge.model_validate(value, context={"operator_original_recovery": True})
         return value
 
     def status(self, challenge, signature):
         action = self.status_model.model_validate(challenge["details"]["action"])
-        cfg, policy, _, base = self.binding(challenge["subject_public_key"])
+        cfg, policy, _, base = self.status_binding(challenge["subject_public_key"])
         self.verified(challenge, signature, policy, "access.status")
         with self.locked(base):
             directory = base / action.original_action_id

@@ -15,6 +15,14 @@
 
 ### Fixed
 
+- Recover exact task receipts after custody ends using a separately signed status-only proof that mutation routes reject. Update the SDK Wallet parser pin and keep committed legacy reviews readable.
+
+- Record v16 task-only admission without editing the saved signer's ordinary policy. Verify the current native helper's fixed custody deadline before admission.
+
+- Publish task markers by exclusive rename after syncing the complete file, and preserve matching partial legacy markers during recovery.
+
+- Allow the protected task-status challenge to carry its full original action within the operator envelope budget. Member requests and status retain their existing limit.
+
 - Document exact historical synthetic idempotency/digest scan findings — retain secret scanning for all future changes without treating disposable interoperability vectors as live credentials.
 
 - Separate a task's permission window (up to two hours) from each derived credential's 60-second lifetime — conflating the two incorrectly blocked a one-hour task under the ordinary 15-minute credential ceiling. Preserve owner role validity, stored limits, scope checks and legacy signing.

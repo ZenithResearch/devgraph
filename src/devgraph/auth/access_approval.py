@@ -5,7 +5,7 @@ from typing import Literal
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from pydantic import Field, model_validator
+from pydantic import Field, ValidationInfo, model_validator
 
 from devgraph.auth.access_requests import Closed
 from devgraph.auth.delegated_contract import canonical_json
@@ -49,11 +49,16 @@ class WalletAccessChallenge(Closed):
     details: dict
 
     @model_validator(mode="after")
-    def valid(self):
+    def valid(self, info: ValidationInfo):
         value = self.model_dump(mode="json", by_alias=True)
+        original_recovery = (
+            self.operation == "access.status"
+            and info.context == {"operator_original_recovery": True}
+        )
         maximum = (
             MAX_MEMBER_CHALLENGE_BYTES
-            if self.operation in ("access.request", "access.status")
+            if self.operation == "access.request"
+            or (self.operation == "access.status" and not original_recovery)
             else MAX_OPERATOR_CHALLENGE_BYTES
         )
         if not portable(value) or len(canonical_json(value)) > maximum:
@@ -61,9 +66,13 @@ class WalletAccessChallenge(Closed):
         return self
 
 
-def verify_wallet_approval(challenge, signature, *, issuer, receiver, current):
+def verify_wallet_approval(
+    challenge, signature, *, issuer, receiver, current, operator_original_recovery=False
+):
     try:
-        parsed = WalletAccessChallenge.model_validate(challenge)
+        parsed = WalletAccessChallenge.model_validate(
+            challenge, context={"operator_original_recovery": operator_original_recovery}
+        )
         if (
             parsed.issuer != issuer
             or parsed.receiver != receiver

@@ -1,0 +1,24 @@
+{
+  "schema": "devgraph.task-work-source-set.v1",
+  "protocol": {
+    "request": "devgraph.task-work-session-request.v2",
+    "operator": "devgraph.access-operator-action.v16",
+    "admission": "devgraph.task-work-session-admission.v2",
+    "receipt": "secs-devgraph-task-receipt-authority.v1"
+  },
+  "wallet": {
+    "repository": "https://github.com/ZenithResearch/castalia-wallet",
+    "revision": "c91ff8404c180694f355c0881faf193311a091bf",
+    "pr": "https://github.com/ZenithResearch/castalia-wallet/pull/29"
+  },
+  "wallet_sdk_compatibility": {
+    "repository": "https://github.com/ZenithResearch/castalia-wallet",
+    "revision": "8802d06b47069bd5cf7389125013fd9c11dcaec7"
+  },
+  "secs": {
+    "repository": "https://github.com/ZenithResearch/secS-magik",
+    "revision": "a4901f0f2c846c1b20c7dd506ea3b26912df85c1",
+    "pr": "https://github.com/ZenithResearch/secS-magik/pull/309"
+  },
+  "scope": "Coordinated source inputs. Does not identify an installed runtime."
+}

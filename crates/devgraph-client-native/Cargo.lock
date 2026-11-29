@@ -56,7 +56,7 @@ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 [[package]]
 name = "castalia-wallet-devgraph-presentation"
 version = "0.1.0"
-source = "git+https://github.com/ZenithResearch/castalia-wallet.git?rev=054b372d686e2f8dba0ad8bbd166adbde9ebab38#054b372d686e2f8dba0ad8bbd166adbde9ebab38"
+source = "git+https://github.com/ZenithResearch/castalia-wallet.git?rev=8802d06b47069bd5cf7389125013fd9c11dcaec7#8802d06b47069bd5cf7389125013fd9c11dcaec7"
 dependencies = [
  "base64 0.22.1",
  "devgraph-work-protocol",
@@ -68,7 +68,7 @@ dependencies = [
 [[package]]
 name = "castalia-wallet-presentation"
 version = "0.1.0"
-source = "git+https://github.com/ZenithResearch/castalia-wallet.git?rev=054b372d686e2f8dba0ad8bbd166adbde9ebab38#054b372d686e2f8dba0ad8bbd166adbde9ebab38"
+source = "git+https://github.com/ZenithResearch/castalia-wallet.git?rev=8802d06b47069bd5cf7389125013fd9c11dcaec7#8802d06b47069bd5cf7389125013fd9c11dcaec7"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -261,9 +261,9 @@ checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 
 [[package]]
 name = "form_urlencoded"
-version = "1.2.2"
+version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
+checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
 ]
@@ -1133,9 +1133,9 @@ checksum = "d245f478577f809a851594d02313b640fb437e0bb33866753cff937863096954"
 
 [[package]]
 name = "url"
-version = "2.5.8"
+version = "2.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+checksum = "f00cd2407bb42c0ef17be88d4cf020f5cceffd121665bac9b8b9493a369b3b1a"
 dependencies = [
  "form_urlencoded",
  "idna",

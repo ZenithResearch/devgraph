@@ -1,5 +1,29 @@
 # Finite task write sessions
 
+The current source uses task request v2 and protected owner RPC v16 for new
+admissions. The task admission has its own protected marker and does not modify
+the saved signer's ordinary Work policy. secS checks the pinned native policy
+and explicit denies at issuance and for each call. Any native policy revision
+ends eligibility under that marker. The broker binds the exact request digest inside its pinned native helper.
+The owner RPC connects directly to the helper's read-only custody socket and
+verifies the kernel-reported peer executable against its locally registered
+binary pin before reading custody. It checks the task digest, holder key,
+installation and immutable custody deadline before preparing and committing. If the full reviewed interval no longer fits,
+create a fresh CLI task review. The task file cannot extend the helper's deadline.
+
+The broker socket and authority directory are OS-account-local trust boundaries.
+A process with unrestricted write access to the account's protected files can
+undermine this deployment model. The review file alone carries no authority.
+
+Retained task-v1 / RPC-v15 originals can be looked up through their matching
+status contract. Earlier markers can be inspected and repaired using their
+committed evidence. Issuance now requires a v2 marker with verified custody.
+Before dispatch the CLI retains a separately signed, receipt-only proof for
+the exact request and idempotency key. The proof is valid for up to 24 hours
+under the current verifier and policy pins. After custody closes,
+`--task-session SESSION_ID --reconcile` uses only that proof. Legacy attempts
+without one require the independently authorized credential-v2 status path.
+
 Status: additive local candidate; source tests do not establish installed
 authority. Existing read-session/MCP credentials remain read-only. This explicit
 CLI mode is separate from per-request `--credential-v2` Terminal consent.
@@ -34,17 +58,18 @@ role validity and current issuer expiry. No standing owner/member limit changes.
   Fresh versions are allowed for that exact pair; replacing a previous parent
   or removing an Arena is not. No wildcard, lifecycle, archive, delete, admin,
   further grant or renewal is inferred.
-- Public review `devgraph.task-work-session-request.v1`: required `schema`,
+- Public review `devgraph.task-work-session-request.v2`: required `schema`,
   `request_id`, `resource_id`, `saved_signer_public_key`, `signer_public_key`
-  (temporary), `installation_id`, `lifetime_seconds`, `scope`. It is neither a
+  (temporary), `installation_id`, `lifetime_seconds`, `scope`,
+  `custody_not_after` and the exact `custody_provider` pin. It is neither a
   credential nor key material. Strict Python/Swift/native fixtures bind the
   complete serialization; unknown, duplicate or omitted fields fail closed.
-- Protected RPC `devgraph.access-operator-action.v15` adds
+- Protected RPC `devgraph.access-operator-action.v16` admits
   `admit_task_work_session` / `task_work_session_status`. Existing owner proof,
   120-second challenge and signed original-action status recovery are retained.
 - Only a committed owner admission publishes private
-  `devgraph.task-work-session-admission.v1`: `schema`, complete `request`,
-  `not_before`, `not_after`. Native issuance reads its fixed authority location,
+  `devgraph.task-work-session-admission.v2`: `schema`, complete `request`,
+  `not_before`, `not_after`, `native_policy_digest_sha256`. Native issuance reads its fixed authority location,
   never a caller-selected marker. Publication loss recovers the original result.
 
 The native `issue-task-session` / `authorize-task-session` commands retain
@@ -52,6 +77,9 @@ private-output and issuer ownership checks. Reissuance cannot slide the fixed
 end or change the scope revision. One complete child permission must cover the
 call's operation and all affected objects; independent rules cannot be pooled.
 Neither the standard Work v2 projection nor read credential formats change.
+
+The reviewed source pins for this contract are recorded in
+[`task-work-source-set.json`](task-work-source-set.json).
 
 ## CLI and recovery
 

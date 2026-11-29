@@ -27,6 +27,7 @@ from pathlib import Path
 import httpx
 
 from devgraph.auth.delegated_contract import canonical_json
+from devgraph.auth.secs_work_v2 import TASK_RECEIPT_SCHEMA
 from devgraph.client import DevgraphHttpClient, DevgraphWorkV2Context
 from devgraph.disposable_sessions import NativeSessionProcess
 from devgraph.local_session_provider import checked_file, file_pin
@@ -38,7 +39,7 @@ from devgraph.ops.secs_issue_create_receiver import (
     _parse_idempotency_key,
     _read_private_bounded_file,
 )
-from devgraph.ops.task_work_scope import ExactRequest, TaskWorkScope, TaskWorkSessionRequest
+from devgraph.ops.task_work_scope import ExactRequest, TaskWorkScope, TaskWorkSessionRequestV2
 from devgraph.work_requests import WorkRequest
 
 MAXIMUM = 524288
@@ -146,6 +147,61 @@ def scope_from_plan(plan_file):
     return scope, lifetime
 
 
+def _original_attempt(root, request, key):
+    key_hash = hashlib.sha256(key.encode("ascii")).hexdigest()
+    journal = root / "attempts" / (key_hash + ".json")
+    binding = dict(
+        request_sha256=hashlib.sha256(request.canonical).hexdigest(),
+        idempotency_sha256=key_hash,
+    )
+    previous = (
+        files.read(journal, maximum=262144) if journal.exists() or journal.is_symlink() else None
+    )
+    prior = parse(previous) if previous is not None else None
+    if prior is not None and (
+        prior.get("binding") != binding or prior.get("session_id") != root.name
+    ):
+        raise TaskSessionError("task_idempotency_conflict")
+    return journal, binding, prior, previous
+
+
+def _recover_original_receipt(root, request, key, *, transport=None):
+    journal, _, prior, previous = _original_attempt(root, request, key)
+    if prior is None:
+        raise TaskSessionError("original_task_attempt_required")
+    if prior["state"] == "committed":
+        return prior["result"]
+    receipt_authority = prior.get("receipt_authority")
+    if (
+        not isinstance(receipt_authority, dict)
+        or receipt_authority.get("schema") != TASK_RECEIPT_SCHEMA
+    ):
+        raise TaskSessionError("original_task_receipt_requires_existing_authority")
+    active = transport or httpx.Client(trust_env=False, follow_redirects=False)
+    try:
+        client = DevgraphHttpClient(
+            transport=active, base_url="http://127.0.0.1:8080", timeout=10.0
+        )
+        result = client.reconcile_credential_work(
+            DevgraphWorkV2Context(projection_json=canonical_json(receipt_authority)),
+            request_json=request.canonical,
+            idempotency_key=key,
+        ).model_dump(mode="json")
+        if result.get("state") != "committed":
+            raise TaskSessionError("task_outcome_unknown")
+        files.replace(
+            journal,
+            canonical_json(dict(prior, state="committed", result=result)),
+            files.sha(previous),
+        )
+        return result
+    except Exception:
+        raise TaskSessionError("task_outcome_unknown: check only the original receipt") from None
+    finally:
+        if transport is None:
+            active.close()
+
+
 class TaskWriter:
     def __init__(self, root, request, native, handle, secs_pin):
         self.root, self.request, self.native, self.handle = root, request, native, handle
@@ -168,6 +224,8 @@ class TaskWriter:
                 "task_session_not_admitted",
                 "task_session_expired",
                 "task_session_admission_changed",
+                "task_session_revoked",
+                "task_session_upgrade_required",
                 "work_permission_denied",
             }:
                 raise TaskSessionError(code)
@@ -194,6 +252,8 @@ class TaskWriter:
                 out,
             )
             end = root["claims"]["validity"]["not_after"]
+            if not int(time.time()) < end <= self.request.custody_not_after:
+                raise TaskSessionError("task_session_expired")
             self.native.call(
                 "install_grant",
                 session_handle=self.handle,
@@ -231,30 +291,22 @@ class TaskWriter:
             self.request.scope.require(request, key)
         except (ValueError, RuntimeError):
             raise TaskSessionError("request_outside_task_scope") from None
-        self.install()
-        key_hash = hashlib.sha256(key.encode("ascii")).hexdigest()
+        if reconcile:
+            return _recover_original_receipt(self.root, request, key, transport=transport)
+        journal, binding, prior, _ = _original_attempt(self.root, request, key)
+        if prior is not None:
+            if prior["state"] == "committed":
+                return prior["result"]
+            raise TaskSessionError("original_task_outcome_required")
         call = dict(
             operation="devgraph.work." + request.operation + ".v2",
             resource="devgraph://receiver-local",
-            parameters=dict(request=json.loads(request.canonical), idempotency_sha256=key_hash),
+            parameters=dict(
+                request=json.loads(request.canonical),
+                idempotency_sha256=binding["idempotency_sha256"],
+            ),
         )
-        journal = self.root / "attempts" / (key_hash + ".json")
-        binding = dict(
-            request_sha256=hashlib.sha256(request.canonical).hexdigest(),
-            idempotency_sha256=key_hash,
-        )
-        if journal.exists() or journal.is_symlink():
-            prior = files.object_file(journal)
-            if prior["binding"] != binding:
-                raise TaskSessionError("task_idempotency_conflict")
-            if prior["state"] == "committed":
-                return prior["result"]
-            if not reconcile:
-                raise TaskSessionError("original_task_outcome_required")
-        else:
-            if reconcile:
-                raise TaskSessionError("original_task_attempt_required")
-            prior = None
+        self.install()
         envelope = self.native.call("present_call", session_handle=self.handle, call=call)
         with tempfile.TemporaryDirectory(prefix="devgraph-task-call-") as temp:
             directory = Path(temp).resolve()
@@ -265,7 +317,7 @@ class TaskWriter:
             )
             files.save(inp, canonical_json(envelope))
             files.save(keyfile, (key + "\n").encode("ascii"))
-            proof = self.invoke(
+            authority = self.invoke(
                 [
                     "authorize-task-session",
                     "--request-file",
@@ -277,29 +329,45 @@ class TaskWriter:
                 ],
                 out,
             )
-        if proof.get("session_id") != self.request.request_id:
+        proof = authority.get("projection")
+        receipt_proof = authority.get("receipt_authority")
+        if (
+            set(authority) != {"schema", "projection", "receipt_authority"}
+            or authority["schema"] != "secs-devgraph-task-execution-authority.v1"
+            or not isinstance(proof, dict)
+            or proof.get("session_id") != self.request.request_id
+            or not isinstance(receipt_proof, dict)
+            or receipt_proof.get("schema") != TASK_RECEIPT_SCHEMA
+            or any(
+                proof.get(field) != receipt_proof.get(field)
+                for field in (
+                    "session_id",
+                    "actor_id",
+                    "operation",
+                    "request_digest_sha256",
+                    "idempotency_key_digest_sha256",
+                )
+            )
+        ):
             raise TaskSessionError("task_projection_changed")
         current = dict(
-            binding=binding, state="dispatch_started", session_id=self.request.request_id
+            binding=binding,
+            state="dispatch_started",
+            session_id=self.request.request_id,
+            receipt_authority=receipt_proof,
         )
         files.directory(journal.parent)
-        if prior is None:
-            files.save(journal, canonical_json(current))
-        else:
-            files.replace(journal, canonical_json(current), files.sha(files.read(journal)))
+        files.save(journal, canonical_json(current))
         active = transport or httpx.Client(trust_env=False, follow_redirects=False)
         try:
             client = DevgraphHttpClient(
                 transport=active, base_url="http://127.0.0.1:8080", timeout=10.0
             )
-            method = client.reconcile_credential_work if reconcile else client.execute_named_work
-            result = method(
+            result = client.execute_named_work(
                 DevgraphWorkV2Context(projection_json=canonical_json(proof)),
                 request_json=request.canonical,
                 idempotency_key=key,
             ).model_dump(mode="json")
-            if reconcile and result.get("state") != "committed":
-                raise TaskSessionError("task_outcome_unknown")
         except Exception:
             try:
                 files.replace(
@@ -333,10 +401,10 @@ class TaskWriter:
         self.native.close()
 
 
-def receive(connection):
+def receive(connection, maximum=MAXIMUM):
     raw = bytearray()
-    while len(raw) <= MAXIMUM:
-        part = connection.recv(min(65536, MAXIMUM + 1 - len(raw)))
+    while len(raw) < maximum:
+        part = connection.recv(min(65536, maximum - len(raw)))
         if not part:
             break
         raw.extend(part)
@@ -392,30 +460,38 @@ def serve(*, plan_file, review_output):
             )
         ),
     )
-    native = NativeSessionProcess(str(helper), profile)
+    native = NativeSessionProcess(str(helper), profile, task_custody=True)
     writer = None
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     path = root / "rpc.sock"
     try:
         public = native.call("create_session", expires_at=int(time.time()) + lifetime + 600)
-        request = TaskWorkSessionRequest.model_validate(
+        request = TaskWorkSessionRequestV2.model_validate(
             dict(
-                schema="devgraph.task-work-session-request.v1",
+                schema="devgraph.task-work-session-request.v2",
                 request_id=session_id,
                 resource_id=local_resource(),
                 saved_signer_public_key=work_grants._signer(),
                 signer_public_key=public["holder_public_key"],
                 installation_id=public["installation_id"],
+                custody_not_after=public["maximum_expires_at"],
+                custody_provider=pin,
                 lifetime_seconds=lifetime,
                 scope=json.loads(canonical_json(scope)),
             )
         )
-        files.save(Path(review_output), canonical_json(request) + b"\n")
+        if native.call(
+            "bind_task_review",
+            session_handle=public["session_handle"],
+            request_sha256=request.request_sha256,
+        ) != {"bound": True}:
+            raise TaskSessionError("task_session_custody_unavailable")
         writer = TaskWriter(root, request, native, public["session_handle"], secs_pin)
         listener.bind(str(path))
         os.chmod(path, 0o600)
         listener.listen(4)
         listener.settimeout(1)
+        files.save(Path(review_output), canonical_json(request) + b"\n")
         print(
             json.dumps(
                 dict(
@@ -474,11 +550,12 @@ def serve(*, plan_file, review_output):
             writer.close()
         else:
             native.close()
-        if path.exists() and stat.S_ISSOCK(path.lstat().st_mode):
-            path.unlink()
+        for endpoint in (path, root / "custody.sock"):
+            if endpoint.exists() and stat.S_ISSOCK(endpoint.lstat().st_mode):
+                endpoint.unlink()
 
 
-def call(session_id, operation, arguments):
+def private_socket(session_id, filename):
     root = directory(session_id)
     if (
         root.resolve(strict=True) != root
@@ -486,10 +563,15 @@ def call(session_id, operation, arguments):
         or root.stat().st_mode & 0o077
     ):
         raise TaskSessionError("unsafe_task_session")
-    path = root / "rpc.sock"
+    path = root / filename
     info = path.lstat()
     if not stat.S_ISSOCK(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
         raise TaskSessionError("unsafe_task_socket")
+    return path
+
+
+def call(session_id, operation, arguments):
+    path = private_socket(session_id, "rpc.sock")
     dispatching = False
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
@@ -513,6 +595,66 @@ def call(session_id, operation, arguments):
     return result["result"]
 
 
+def _peer_executable(connection):
+    same_user(connection)
+    if sys.platform == "linux":
+        pid, _, _ = struct.unpack(
+            "3i", connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
+        )
+        if pid > 0:
+            return Path(f"/proc/{pid}/exe").resolve(strict=True)
+    elif sys.platform == "darwin":
+        pid = struct.unpack("i", connection.getsockopt(0, 2, 4))[0]  # SOL_LOCAL, LOCAL_PEERPID
+        libc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+        executable = libc.proc_pidpath
+        executable.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint]
+        executable.restype = ctypes.c_int
+        buffer = ctypes.create_string_buffer(4096)
+        if pid > 0 and executable(pid, buffer, len(buffer)) > 0:
+            return Path(os.fsdecode(buffer.value)).resolve(strict=True)
+    raise TaskSessionError("task_custody_peer_unavailable")
+
+
+def _read_native_custody(request):
+    # Connect directly. The orchestration broker cannot assert a deadline for
+    # its child or proxy this socket under its own process identity.
+    path = private_socket(request.request_id, "custody.sock")
+    expected = checked_file(helper_binding()).resolve(strict=True)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+        connection.settimeout(3)
+        connection.connect(str(path))
+        if _peer_executable(connection) != expected:
+            raise TaskSessionError("task_custody_helper_changed")
+        connection.sendall(request.request_sha256.encode("ascii") + b"\n")
+        return receive(connection, maximum=2048)
+
+
+def require_live_custody(request, now):
+    """Verify the exact task and immutable window with the pinned native peer."""
+    description = _read_native_custody(request)
+    current_provider = issuer_pin()
+    if request.custody_provider.model_dump(mode="json") != current_provider:
+        raise TaskSessionError("task_custody_issuer_changed")
+    if not isinstance(description, dict):
+        raise TaskSessionError("task_session_custody_changed")
+    created = description.get("created_at")
+    if (
+        type(created) is not int
+        or not created <= now < request.custody_not_after
+        or request.custody_not_after - created > request.lifetime_seconds + 600
+        or description
+        != dict(
+            schema="castalia.session-custody-description.v1",
+            holder_public_key=request.signer_public_key,
+            installation_id=request.installation_id,
+            created_at=created,
+            maximum_expires_at=request.custody_not_after,
+            provider=current_provider,
+        )
+    ):
+        raise TaskSessionError("task_session_custody_changed")
+
+
 def execute(*, session_id, request_file, idempotency_key_file, operation, reconcile=False):
     request = WorkRequest.from_json(
         _read_private_bounded_file(request_file, label="task request", maximum_bytes=131072)
@@ -524,8 +666,10 @@ def execute(*, session_id, request_file, idempotency_key_file, operation, reconc
             idempotency_key_file, label="task idempotency", maximum_bytes=256
         )
     )
+    if reconcile:
+        return _recover_original_receipt(directory(session_id), request, key)
     return call(
         session_id,
-        "reconcile" if reconcile else "execute",
+        "execute",
         dict(request=json.loads(request.canonical), idempotency_key=key),
     )

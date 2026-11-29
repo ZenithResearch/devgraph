@@ -5,6 +5,7 @@ import json
 from dataclasses import replace
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from tests.api.test_app_scaffold import build_services
 from tests.auth.test_secs_work import b64
@@ -12,6 +13,7 @@ from tests.ops.test_named_work_v2_receiver import fixture
 
 from devgraph.api import create_app
 from devgraph.auth.delegated_contract import canonical_json as canonical
+from devgraph.auth.secs_work_v2 import TASK_RECEIPT_SCHEMA, TASK_RECEIPT_SIGNATURE_DOMAIN
 from devgraph.client import DevgraphHttpClient, DevgraphWorkV2Context
 
 
@@ -45,8 +47,9 @@ def test_native_projection_commits_and_recovers_through_existing_receiver(tmp_pa
         named_work_v2=receiver,
         storage=storage,
     )
+    transport = TestClient(create_app(services))
     client = DevgraphHttpClient(
-        transport=TestClient(create_app(services)),
+        transport=transport,
         base_url="http://testserver",
         timeout=10,
     )
@@ -60,3 +63,49 @@ def test_native_projection_commits_and_recovers_through_existing_receiver(tmp_pa
     assert recovery.state == "committed"
     assert recovery.receipt.receipt_id == result.receipt.receipt_id
     assert len(services.storage.query("Issue")) == 1
+
+    # The synthetic issuer for the retained Rust-generated fixture is public
+    # test material. The receipt uses a different signed preimage and route.
+    synthetic = Ed25519PrivateKey.from_private_bytes(bytes([0x2B]) * 32)
+    assert synthetic.public_key().public_bytes_raw().hex() == vector["issuer_public_key"]
+    receipt_proof = dict(
+        proof,
+        schema=TASK_RECEIPT_SCHEMA,
+        schema_version=1,
+        replay_scope="credential:operation:receipt",
+        expires_at=proof["issued_at"] + 86_400,
+    )
+    receipt_proof.pop("secs_verifier_signature")
+    receipt_proof["secs_verifier_signature"] = b64(
+        synthetic.sign(TASK_RECEIPT_SIGNATURE_DOMAIN + canonical(receipt_proof))
+    )
+    receiver.clock = lambda: proof["expires_at"] + 1
+    headers = {
+        "Idempotency-Key": args["idempotency_key"],
+        "X-Devgraph-Work-Authority": b64(canonical(receipt_proof)),
+    }
+    assert (
+        transport.post(
+            "/todo-operations/v2", content=args["request_json"], headers=headers
+        ).status_code
+        == 403
+    )
+    expired = dict(headers, **{"X-Devgraph-Work-Authority": b64(canonical(proof))})
+    assert (
+        transport.post(
+            "/todo-operations/v2/status", content=args["request_json"], headers=expired
+        ).status_code
+        == 403
+    )
+    later = client.reconcile_credential_work(
+        DevgraphWorkV2Context(projection_json=canonical(receipt_proof)), **args
+    )
+    assert later.receipt.receipt_id == result.receipt.receipt_id
+    changed = dict(headers, **{"Idempotency-Key": "different-task-receipt-idempotency"})
+    assert (
+        transport.post(
+            "/todo-operations/v2/status", content=args["request_json"], headers=changed
+        ).status_code
+        == 403
+    )
+    assert len(services.storage.query("EventReceipt")) == 1

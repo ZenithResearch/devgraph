@@ -93,12 +93,15 @@ def create_disposable_profile(
 class NativeSessionProcess:
     """One private inherited pipe; keys stay in the child, never in this class."""
 
-    def __init__(self, binary, profile, *, timeout_seconds=10):
+    def __init__(self, binary, profile, *, timeout_seconds=10, task_custody=False):
         if not 0 < timeout_seconds <= 30:
             raise ValueError("invalid_custody_timeout")
         self.timeout_seconds = timeout_seconds
+        command = [binary, "--profile-file", str(profile)]
+        if task_custody:
+            command.append("--task-custody")
         self.child = subprocess.Popen(
-            [binary, "--profile-file", str(profile)],
+            command,
             env={},
             cwd="/",
             stdin=subprocess.PIPE,

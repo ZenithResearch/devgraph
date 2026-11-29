@@ -17,6 +17,7 @@ from devgraph.arena_requests import ArenaRequest, InvalidArenaRequest
 from devgraph.auth.sdk_receiver_profile import RECEIVER_PROFILE_HEADER
 from devgraph.auth.secs_issue_create import _LOWER_HEX_64
 from devgraph.auth.secs_work import SecSWorkDenied
+from devgraph.auth.secs_work_v2 import TASK_RECEIPT_SCHEMA
 from devgraph.work_requests import InvalidWorkRequest, WorkRequest
 
 AUTHORITY_HEADER = "X-Devgraph-Work-Authority"
@@ -92,10 +93,16 @@ def register_named_work(app: FastAPI, services: ApiServices) -> None:
         proof_fields = _strict_json_object(
             projection, maximum_bytes=16_384, reason="invalid_authority_projection"
         )
+        proof_schema = proof_fields.get("schema")
+        if not isinstance(proof_schema, str):
+            raise SecSWorkDenied("invalid_authority_version")
+        if proof_schema == TASK_RECEIPT_SCHEMA and not status_only:
+            raise SecSWorkDenied("task_receipt_authority_is_status_only")
         proof_version = {
             "secs-devgraph-work-authority.v1": 1,
             "secs-devgraph-work-authority.v2": 2,
-        }.get(proof_fields.get("schema"))
+            TASK_RECEIPT_SCHEMA: 2,
+        }.get(proof_schema)
         if proof_version is None or (
             authority_version is not None and proof_version != authority_version
         ):

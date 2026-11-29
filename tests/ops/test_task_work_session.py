@@ -1,5 +1,6 @@
 import json
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -12,8 +13,6 @@ from devgraph.ops.task_work_scope import TaskWorkSessionRequest
 
 @pytest.fixture
 def writer(tmp_path, monkeypatch):
-    from pathlib import Path
-
     request = TaskWorkSessionRequest.model_validate_json(
         (Path(__file__).parents[1] / "fixtures/task-work-session-request-v1.json").read_bytes()
     )
@@ -24,10 +23,16 @@ def writer(tmp_path, monkeypatch):
         call=lambda *args, **kw: events.append((args, kw)) or {"fixture": True},
         close=lambda: events.append("closed"),
     )
-    w = task.TaskWriter(tmp_path, request, native, "fixture-handle", {})
+    root = tmp_path / request.request_id
+    root.mkdir(mode=0o700)
+    w = task.TaskWriter(root, request, native, "fixture-handle", {})
     w.installed = True
     w.expires_at = int(time.time()) + 3600
-    w.invoke = lambda args, out: {"session_id": request.request_id}
+    w.invoke = lambda args, out: dict(
+        schema="secs-devgraph-task-execution-authority.v1",
+        projection={"session_id": request.request_id},
+        receipt_authority={"schema": task.TASK_RECEIPT_SCHEMA, "session_id": request.request_id},
+    )
     executions = []
     reconciliations = []
     mode = ["success"]
@@ -50,7 +55,8 @@ def writer(tmp_path, monkeypatch):
                 }
             )
 
-        def reconcile_credential_work(self, *args, **kw):
+        def reconcile_credential_work(self, context, **kw):
+            assert json.loads(context.projection_json)["schema"] == task.TASK_RECEIPT_SCHEMA
             reconciliations.append(kw)
             return result({"state": mode[0], "receipt": {"receipt_id": "fixture-receipt"}})
 
@@ -97,7 +103,11 @@ def test_unknown_result_only_reconciles_original_never_executes_again(writer):
         s.writer.execute(s.args, reconcile=True, transport=object())
     assert len(s.executions) == 1 and len(s.reconciliations) == 1
     s.mode[0] = "committed"
-    assert s.writer.execute(s.args, reconcile=True, transport=object())["state"] == "committed"
+    before = len(s.events)
+    s.writer.close()
+    result = task._recover_original_receipt(s.writer.root, work(), KEY, transport=object())
+    assert result["state"] == "committed"
+    assert len(s.events) == before + 1
     assert len(s.executions) == 1 and len(s.reconciliations) == 2
     assert s.executions[0]["request_json"] == s.reconciliations[0]["request_json"]
     assert s.executions[0]["idempotency_key"] == s.reconciliations[0]["idempotency_key"]
@@ -170,3 +180,82 @@ def test_post_dispatch_disk_failure_keeps_recovery_fence(writer, monkeypatch):
     s.mode[0] = "committed"
     assert s.writer.execute(s.args, reconcile=True, transport=object())["state"] == "committed"
     assert len(s.executions) == len(s.reconciliations) == 1
+
+
+def bounded_request(now):
+    from devgraph.ops.task_work_scope import TaskWorkSessionRequestV2
+
+    raw = json.loads(
+        (Path(__file__).parents[1] / "fixtures/task-work-session-request-v1.json").read_bytes()
+    )
+    raw["schema"] = "devgraph.task-work-session-request.v2"
+    raw["custody_not_after"] = now + raw["lifetime_seconds"] + 600
+    raw["custody_provider"] = dict(
+        issuer="fixture-issuer",
+        key_id="fixture-key",
+        public_key="a2" * 32,
+        service="devgraph://receiver-local",
+    )
+    return TaskWorkSessionRequestV2.model_validate(raw)
+
+
+def custody_description(request, start):
+    return dict(
+        schema="castalia.session-custody-description.v1",
+        holder_public_key=request.signer_public_key,
+        installation_id=request.installation_id,
+        created_at=start,
+        maximum_expires_at=request.custody_not_after,
+        provider=request.custody_provider.model_dump(mode="json"),
+    )
+
+
+def test_verified_custody_window_and_changed_key_installation_or_deadline(monkeypatch):
+    start = 2_000_000_000
+    request = bounded_request(start)
+    description = custody_description(request, start)
+    monkeypatch.setattr(task, "_read_native_custody", lambda request: description)
+    monkeypatch.setattr(
+        task, "issuer_pin", lambda: request.custody_provider.model_dump(mode="json")
+    )
+    task.require_live_custody(request, start)
+    task.require_live_custody(request, request.custody_not_after - 1)
+    for now in (start - 1, request.custody_not_after, request.custody_not_after + 1):
+        with pytest.raises(task.TaskSessionError, match="custody_changed"):
+            task.require_live_custody(request, now)
+    for field, changed in (
+        ("holder_public_key", "a1" * 32),
+        ("installation_id", "a2" * 16),
+        ("maximum_expires_at", request.custody_not_after + 1),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setitem(description, field, changed)
+            with pytest.raises(task.TaskSessionError, match="custody_changed"):
+                task.require_live_custody(request, start)
+
+
+def test_changed_issuer_cannot_approve_custody_bound_to_original_provider(monkeypatch):
+    start = 2_000_000_000
+    request = bounded_request(start)
+    description = custody_description(request, start)
+    monkeypatch.setattr(task, "_read_native_custody", lambda request: description)
+    changed = dict(description["provider"], key_id="rotated-key", public_key="a3" * 32)
+    monkeypatch.setattr(task, "issuer_pin", lambda: changed)
+    with pytest.raises(task.TaskSessionError, match="issuer_changed"):
+        task.require_live_custody(request, start)
+
+
+def test_same_uid_fake_custody_socket_cannot_assert_a_deadline(tmp_path, monkeypatch):
+    import socket
+
+    tmp_path.chmod(0o700)
+    request = bounded_request(2_000_000_000)
+    monkeypatch.setattr(task, "directory", lambda session_id: tmp_path)
+    monkeypatch.setattr(task, "helper_binding", lambda: task.file_pin(Path("/usr/bin/true")))
+    endpoint = tmp_path / "custody.sock"
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as fake:
+        fake.bind(str(endpoint))
+        endpoint.chmod(0o600)
+        fake.listen(1)
+        with pytest.raises(task.TaskSessionError, match="helper_changed"):
+            task.require_live_custody(request, 2_000_000_000)

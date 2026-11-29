@@ -213,7 +213,7 @@ def run():
                 value["task_work_review"] = task_commands(configuration).information()
             except (OSError, ValueError, KeyError, TypeError, RuntimeError, UnauthenticatedError):
                 value["task_work_review"] = dict(
-                    schema="devgraph.task-work-review-capabilities.v1", available=False
+                    schema="devgraph.task-work-review-capabilities.v2", available=False
                 )
             if canonical is not None:
                 from devgraph.api.canonical_service import access_point_binding
