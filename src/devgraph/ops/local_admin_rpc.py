@@ -143,6 +143,23 @@ def run():
         raise ValueError("request too large")
     request = json.loads(raw, object_pairs_hook=_unique)
     selected(configuration, request)
+    # Separate owner-local admission, using the existing Wallet approval format.
+    # Recovery is reachable even when a partial native update blocks app startup.
+    # No HTTP route or default member/session capability is extended.
+    from devgraph.ops.owner_named_work import intercept
+    from devgraph.ops.owner_task_work import intercept as task_intercept
+
+    named = task_intercept(configuration, request) or intercept(configuration, request)
+    if named is not None:
+        status, body = named
+        result = dict(schema="secs.local-admin-response.v1", request_id=request["request_id"],
+                      resource_id=request["resource_id"], instance_id=request["instance_id"],
+                      receiver=request["receiver"], status=status, body=body)
+        encoded = canonical_json(result)
+        if len(encoded) > RESPONSE_MAXIMUM:
+            raise ValueError("result too large")
+        sys.stdout.buffer.write(encoded + b"\n")
+        return
     # This factory composes the canonical handler/storage but opens no listener.
     from devgraph.ops.owner_arena_upgrade import recover_local, recovery_inspection
     from devgraph.signed_read_runtime import create_app, owner_operator_policy
@@ -182,6 +199,22 @@ def run():
                 service_configuration=False,
                 https_hosted_by_transfer=False,
             )
+            try:
+                from devgraph.ops.owner_named_work import selected_commands
+
+                value["named_work_review"] = selected_commands(configuration).information()
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, UnauthenticatedError):
+                value["named_work_review"] = dict(
+                    schema="devgraph.named-work-review-capabilities.v1", available=False
+                )
+            try:
+                from devgraph.ops.owner_task_work import selected_commands as task_commands
+
+                value["task_work_review"] = task_commands(configuration).information()
+            except (OSError, ValueError, KeyError, TypeError, RuntimeError, UnauthenticatedError):
+                value["task_work_review"] = dict(
+                    schema="devgraph.task-work-review-capabilities.v2", available=False
+                )
             if canonical is not None:
                 from devgraph.api.canonical_service import access_point_binding
 

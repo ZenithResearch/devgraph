@@ -311,3 +311,21 @@ def test_reconcile_flag_is_explicit_v2_only(monkeypatch, tmp_path, domain):
     assert calls == []
     assert cli.main(command + ["--credential-v2"]) == 0
     assert calls[0]["reconcile"] is True
+
+
+def test_task_session_is_explicit_work_only_and_never_invokes_owner_signer(monkeypatch):
+    from devgraph.ops import task_work_session
+
+    calls = []
+    monkeypatch.setattr(task_work_session, "execute", lambda **kw: calls.append(kw) or {})
+    monkeypatch.setattr(
+        cli, "execute_local_credential_work", lambda **kw: pytest.fail("owner signer")
+    )
+    args = ["work", "patch", "--request-file", "r", "--idempotency-key-file", "k",
+            "--task-session", "23" * 16, "--reconcile"]
+    assert cli.main(args) == 0
+    assert calls[0]["session_id"] == "23" * 16 and calls[0]["reconcile"] is True
+    with pytest.raises(SystemExit):
+        cli._parser().parse_args(args + ["--credential-v2"])
+    with pytest.raises(SystemExit):
+        cli._parser().parse_args(["arena", *args[1:]])

@@ -15,6 +15,28 @@
 
 ### Fixed
 
+- Recover exact task receipts after custody ends using a separately signed status-only proof that mutation routes reject. Update the SDK Wallet parser pin and keep committed legacy reviews readable.
+
+- Record v16 task-only admission without editing the saved signer's ordinary policy. Verify the current native helper's fixed custody deadline before admission.
+
+- Publish task markers by exclusive rename after syncing the complete file, and preserve matching partial legacy markers during recovery.
+
+- Allow the protected task-status challenge to carry its full original action within the operator envelope budget. Member requests and status retain their existing limit.
+
+- Document exact historical synthetic idempotency/digest scan findings — retain secret scanning for all future changes without treating disposable interoperability vectors as live credentials.
+
+- Separate a task's permission window (up to two hours) from each derived credential's 60-second lifetime — conflating the two incorrectly blocked a one-hour task under the ordinary 15-minute credential ceiling. Preserve owner role validity, stored limits, scope checks and legacy signing.
+
+### Added
+
+- Add an explicit finite task write session with one native owner review, temporary native key custody and standard Work v2 projections — complete a reviewed group of exact updates without requesting owner signatures for every record. Preserve legacy signing, read credentials, original-result recovery and existing authority.
+
+### Added
+
+- Prepare exact, finite saved-signer Work v2 access requests for native Transfer review. Add owner-local, Wallet-approved admission and status-only recovery through protected secS RPC; preserve the existing policy, denies, signer and receiver pins. Request preparation grants no authority and submits no graph mutation.
+
+### Fixed
+
 - Recover reviewed adapter fixes: serve the Work board's current shared-module import closure, accept all named-v1 workflow receipts in the HTTP client, and return redacted storage-unavailable responses. Session changes exit the expanded reader; selection refreshes label retained results and equal-weight edits advance their profile revision. These fixes preserve signed formats, grant permissions and transaction locking.
 
 ### Added

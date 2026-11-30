@@ -18,14 +18,15 @@
       "scope": "Frozen compatibility decoder dependency, not a supported Wallet install or fallback signer. Removal remains gated by Devgraph installed qualification.",
       "active_source": {
         "repository": "https://github.com/ZenithResearch/castalia-wallet",
-        "revision": "054b372d686e2f8dba0ad8bbd166adbde9ebab38",
+        "revision": "711a449711e1e2e1caa24ef693041eaf0e37e846",
         "path": "compat/castalia-wallet-devgraph-presentation",
-        "compatibility": "Legacy implementation bytes unchanged; SOURCE.json retains original hashes. Transitive old source is redirected by an explicit Cargo patch, not retired."
+        "compatibility": "Legacy decoder implementation bytes are unchanged. The secS Work verifier references this canonical source directly."
       }
     },
     "secs_legacy_contracts": {
       "revision": "11e7128e49c6df57f53e4c8b05e72d4bc78d798c",
-      "scope": "Historical secs-devgraph-work-contract and secs-native-private-files dependencies; not the current secS candidate. Retain until targeted extraction and installed retirement qualification."
+      "active_work_contract_revision": "b82571c3eaf157ccdcf13867cba54340d14de93e",
+      "scope": "Historical compatibility baseline. The active secS Work verifier preserves the historical source and vectors with patched dependencies. The historical private-files dependency is retained until installed retirement qualification."
     },
     "wallet_browser_public": {
       "repository": "https://github.com/ZenithResearch/castalia-wallet",
@@ -36,9 +37,9 @@
     },
     "wallet_shared": {
       "repository": "https://github.com/ZenithResearch/castalia-wallet",
-      "revision": "054b372d686e2f8dba0ad8bbd166adbde9ebab38",
+      "revision": "711a449711e1e2e1caa24ef693041eaf0e37e846",
       "core_version": "0.3.0",
-      "scope": "Shared current producer for native, extension, Web custody and consumer contracts. Exact artifact qualification is recorded separately."
+      "scope": "Canonical SDK-compatible Wallet Core 0.3.0 URL and Curve25519 security updates. Installed artifact qualification is tracked separately."
     }
   },
   "read_authority": {

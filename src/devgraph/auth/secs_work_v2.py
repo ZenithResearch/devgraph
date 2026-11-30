@@ -31,6 +31,8 @@ from devgraph.named_requests import parse_named_request
 from devgraph.work_requests import InvalidWorkRequest
 
 SCHEMA = "secs-devgraph-work-authority.v2"
+TASK_RECEIPT_SCHEMA = "secs-devgraph-task-receipt-authority.v1"
+TASK_RECEIPT_SIGNATURE_DOMAIN = b"secs-devgraph-task-receipt-authority.v1/signature\x00"
 SIGNATURE_DOMAIN = b"secs-devgraph-work-authority.v2/signature\x00"
 PROJECTION_DOMAIN = b"secs-devgraph-work-authority.v2/projection\x00"
 _FIELDS = frozenset(
@@ -71,7 +73,14 @@ class SecSWorkV2Verifier:
             raise TypeError("invalid named Work verifier configuration")
         self.config = config
 
-    def verify(self, *, request_json: bytes, projection_json: bytes, idempotency_key: str):
+    def verify(
+        self,
+        *,
+        request_json: bytes,
+        projection_json: bytes,
+        idempotency_key: str,
+        status_only=False,
+    ):
         try:
             request = parse_named_request(request_json)
             projection = _strict_json_object(
@@ -79,17 +88,24 @@ class SecSWorkV2Verifier:
             )
             if set(projection) != _FIELDS:
                 raise SecSWorkDenied()
+            receipt_authority = projection["schema"] == TASK_RECEIPT_SCHEMA
+            if receipt_authority and not status_only:
+                raise SecSWorkDenied("task_receipt_authority_is_status_only")
             exact = {
-                "schema": SCHEMA,
+                "schema": TASK_RECEIPT_SCHEMA if receipt_authority else SCHEMA,
                 "operation": request.authority_operation,
                 "actor_signature_suite": "Ed25519",
                 "secs_verifier_signature_suite": "Ed25519",
-                "replay_scope": "credential:operation:nonce",
+                "replay_scope": "credential:operation:receipt"
+                if receipt_authority
+                else "credential:operation:nonce",
                 "audience": self.config.audience,
             }
             if any(projection[key] != value for key, value in exact.items()):
                 raise SecSWorkDenied()
-            if type(projection["schema_version"]) is not int or projection["schema_version"] != 2:
+            if type(projection["schema_version"]) is not int or projection["schema_version"] != (
+                1 if receipt_authority else 2
+            ):
                 raise SecSWorkDenied()
             try:
                 now = self.config.clock()
@@ -102,7 +118,11 @@ class SecSWorkV2Verifier:
                 )
             if not (projection["issued_at"] <= now < projection["expires_at"]):
                 raise SecSWorkDenied("named_work_authority_not_current")
-            if not 0 < projection["expires_at"] - projection["issued_at"] <= 60:
+            if (
+                not 0
+                < projection["expires_at"] - projection["issued_at"]
+                <= (86_400 if receipt_authority else 60)
+            ):
                 raise SecSWorkDenied()
             for field, pattern in (
                 ("actor_id", _ACTOR_ID),
@@ -152,7 +172,9 @@ class SecSWorkV2Verifier:
             unsigned = dict(projection)
             unsigned.pop("secs_verifier_signature")
             Ed25519PublicKey.from_public_bytes(key.public_key).verify(
-                signature, SIGNATURE_DOMAIN + _canonical_json(unsigned)
+                signature,
+                (TASK_RECEIPT_SIGNATURE_DOMAIN if receipt_authority else SIGNATURE_DOMAIN)
+                + _canonical_json(unsigned),
             )
             self.config.policy_registry.require_binding(
                 projection["receiver_policy_id"],

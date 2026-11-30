@@ -156,6 +156,7 @@ class LocalNamedWorkV2Receiver:
                 request_json=request_json,
                 projection_json=projection_json,
                 idempotency_key=idempotency_key,
+                status_only=True,
             )
             request = verified.request
             claim = digest_idempotency_claim(verified.principal, idempotency_key)

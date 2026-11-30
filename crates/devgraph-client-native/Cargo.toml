@@ -6,11 +6,11 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-castalia-wallet-presentation = { git = "https://github.com/ZenithResearch/castalia-wallet.git", rev = "054b372d686e2f8dba0ad8bbd166adbde9ebab38" }
+castalia-wallet-presentation = { git = "https://github.com/ZenithResearch/castalia-wallet.git", rev = "711a449711e1e2e1caa24ef693041eaf0e37e846" }
 devgraph-client-core = { path = "../devgraph-client-core" }
 devgraph-work-protocol = { path = "../devgraph-work-protocol" }
-castalia-wallet-devgraph-presentation = { git = "https://github.com/ZenithResearch/castalia-wallet.git", rev = "054b372d686e2f8dba0ad8bbd166adbde9ebab38" }
-secs-devgraph-work-contract = { git = "https://github.com/ZenithResearch/secS-magik.git", rev = "11e7128e49c6df57f53e4c8b05e72d4bc78d798c" }
+castalia-wallet-devgraph-presentation = { git = "https://github.com/ZenithResearch/castalia-wallet.git", rev = "711a449711e1e2e1caa24ef693041eaf0e37e846" }
+secs-devgraph-work-contract = { git = "https://github.com/ZenithResearch/secS-magik.git", rev = "b82571c3eaf157ccdcf13867cba54340d14de93e" }
 secs-native-private-files = { git = "https://github.com/ZenithResearch/secS-magik.git", rev = "11e7128e49c6df57f53e4c8b05e72d4bc78d798c" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -23,7 +23,7 @@ tempfile = "=3.27.0"
 zeroize = "1"
 rand = "0.8"
 libc = "0.2"
-ed25519-dalek = "2"
+ed25519-dalek = "3.0"
 
 [dev-dependencies]
 http = "1"
@@ -36,7 +36,3 @@ resolver = "2"
 # Preserve one Rust request type and exercise historical signing vectors together.
 [patch."https://github.com/ZenithResearch/devgraph.git"]
 devgraph-work-protocol = { path = "../devgraph-work-protocol" }
-
-# Keep the retained secS compatibility dependency on the same public source.
-[patch."https://github.com/bananawalnut/castalia-wallet.git"]
-castalia-wallet-devgraph-presentation = { git = "https://github.com/ZenithResearch/castalia-wallet.git", rev = "054b372d686e2f8dba0ad8bbd166adbde9ebab38" }
